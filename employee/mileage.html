@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mileage | Employee | SAA Comfort Air LLC</title>
 <link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../assets/css/style.css?v=20261030g">
+<link rel="stylesheet" href="../assets/css/style.css?v=20261030i">
 
 <style>body.emp-shell{visibility:hidden}</style>
 </head>
 <body class="emp-shell">
-<script src="../assets/js/vendor/supabase.js?v=20261030g"></script>
-<script src="../assets/js/supabase-config.js?v=20261030g"></script>
-<script src="../assets/js/auth.js?v=20261030g"></script>
+<script src="../assets/js/vendor/supabase.js?v=20261030i"></script>
+<script src="../assets/js/supabase-config.js?v=20261030i"></script>
+<script src="../assets/js/auth.js?v=20261030i"></script>
 <script>saaRequireAuth();</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="ic-dashboard" viewBox="0 0 80 60"><g fill="none" stroke="#27425f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><ellipse cx="40" cy="56" rx="26" ry="2.6" fill="#27425f" opacity=".08" stroke="none"/>
 <rect x="52" y="12" width="6" height="12" fill="#c0634a"/>
@@ -256,7 +256,7 @@
   q.addEventListener('keydown',function(e){ if(e.key==='Enter'){ var a=panel.querySelector('.emp-app:not([hidden])'); if(a) a.click(); } });
 })();
 </script>
-<script src="../assets/js/global-search.js?v=20261030g"></script>
+<script src="../assets/js/global-search.js?v=20261030i"></script>
 <main class="container" style="padding:26px 20px 60px">
 
 <div class="breadcrumb"><a href="dashboard.html">Employee</a> &rsaquo; Mileage</div>
@@ -273,6 +273,12 @@
   <input type="date" id="mp-date-to" title="To date">
   <input type="text" id="mp-job-search" placeholder="Search by job #, customer, or trip note&hellip;" style="min-width:220px">
   <button type="button" class="btn btn-ghost btn-sm" id="mp-clear-btn">Clear Filters</button>
+</div>
+
+<div class="mp-repair-row">
+  <button type="button" class="btn btn-ghost btn-sm" id="mp-repair-btn" title="Fills in any event whose trip to the job site or drive back to the office is missing or shows 0 miles. Hand-typed miles are never changed.">🔧 Fill in missing round-trip miles</button>
+  <button type="button" class="btn btn-ghost btn-sm" id="mp-recalc-btn" title="Re-measures every automatic leg of every event with the corrected office location. Miles you typed by hand are never changed.">🔄 Recalculate all automatic miles</button>
+  <span class="muted" id="mp-repair-status" style="font-size:.82rem"></span>
 </div>
 
 <div id="mp-totals" class="note-box blue"></div>
@@ -321,13 +327,32 @@
 </div>
 
 </main>
-<script src="../assets/js/pricing-data.js?v=20261030g"></script>
-<script src="../assets/js/worksheet.js?v=20261030g"></script>
-<script src="../assets/js/xlsx-export.js?v=20261030g"></script>
-<script src="../assets/js/jobs-db.js?v=20261030g"></script>
-<script src="../assets/js/maps-config.js?v=20261030g"></script>
-<script src="../assets/js/mileage-db.js?v=20261030g"></script>
-<script src="../assets/js/print-mileage-summary.js?v=20261030g"></script>
-<script src="../assets/js/mileage-page.js?v=20261030g"></script>
+<script src="../assets/js/pricing-data.js?v=20261030i"></script>
+<script src="../assets/js/worksheet.js?v=20261030i"></script>
+<script src="../assets/js/xlsx-export.js?v=20261030i"></script>
+<script src="../assets/js/jobs-db.js?v=20261030i"></script>
+<script src="../assets/js/maps-config.js?v=20261030i"></script>
+<script src="../assets/js/mileage-db.js?v=20261030i"></script>
+<script src="../assets/js/print-mileage-summary.js?v=20261030i"></script>
+<script src="../assets/js/mileage-page.js?v=20261030i"></script>
+<script>
+(function () {
+  var btn = document.getElementById("mp-repair-btn"), st = document.getElementById("mp-repair-status");
+  var rbtn = document.getElementById("mp-recalc-btn");
+  async function run(all) {
+    btn.disabled = true; rbtn.disabled = true; st.textContent = "Working…";
+    try {
+      var res = await saaMileageRepairAll(function (d, t, txt) { st.textContent = (t ? "(" + d + "/" + t + ") " : "") + txt; }, { all: all });
+      st.textContent = res.ok ? (res.total ? "Done — " + res.fixed + " filled in" + (res.failed ? ", " + res.failed + " couldn't be calculated (missing address?)" : "") + (res.skipped ? ", " + res.skipped + " typed-in left alone" : "") + ". Reloading…" : "Everything already has round-trip miles.") : "Error: " + res.error;
+      if (res.ok && res.total) setTimeout(function () { location.reload(); }, 1500);
+    } catch (e) { st.textContent = "Error: " + (e && e.message || e); }
+    btn.disabled = false; rbtn.disabled = false;
+  }
+  btn.addEventListener("click", function () { run(false); });
+  rbtn.addEventListener("click", function () {
+    if (confirm("Re-measure every automatic leg of every event? Miles you typed by hand are not changed. This can take a few minutes.")) run(true);
+  });
+})();
+</script>
 </body>
 </html>

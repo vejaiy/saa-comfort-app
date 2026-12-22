@@ -24,3 +24,10 @@ const SAA_MAPS_API_KEY = "";
    site's Contact page/footer. Keep these two in sync if the company
    address ever changes. */
 const SAA_COMPANY_ADDRESS = "27703 Yorkshire Brook Lane, Fulshear, TX 77441";
+
+/* Round 133 (2026-12-22): the office's exact map point (Apple Maps "Marked
+   Location" on the house). The free OpenStreetMap lookup doesn't have this
+   new street, so it fell back to the centre of ZIP 77441 and every trip
+   from the office came out ~5 miles too long (8 mi instead of 3.1). Used
+   for the office address instead of looking it up. */
+const SAA_COMPANY_LATLON = { lat: 29.73341, lon: -95.85002 };

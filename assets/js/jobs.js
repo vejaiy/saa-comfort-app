@@ -2344,10 +2344,10 @@ async function _jbUpdateMileageContext() {
   // Spelling that out here instead of just showing the bare address should
   // make it read as intentional instead of wrong.
   const legNote = leg.legOrder === 1
-    ? " (first stop of the day, from the shop)"
-    : ` (leg ${leg.legOrder} of the day — starts where this technician's previous job ended)`;
+    ? " (first stop of the day, from the office)"
+    : ` (stop ${leg.legOrder} of the day — starts where this technician's previous stop ended)`;
   ctxEl.textContent = dest
-    ? `Trip: ${leg.fromAddress} → ${dest}${legNote}`
+    ? `To job site: ${leg.fromAddress} → ${dest}${legNote}. Back to office: ${dest} → office, counted on the day's last stop.`
     : `Trip starts at: ${leg.fromAddress}${legNote} (add a Service Address to complete the route)`;
 }
 
@@ -2393,6 +2393,9 @@ async function jbCalculateMileage() {
       document.getElementById("jbd-mileage-miles").value = res.log.miles != null ? res.log.miles : "";
       _jbCurrentJob._jbMileageMilesAtOpen = document.getElementById("jbd-mileage-miles").value;
       document.getElementById("jbd-mileage-note").textContent = "Auto";
+      const _rj = await saaMileageFetchForJob(_jbCurrentJob.id, null, "return_to_shop");
+      document.getElementById("jbd-return-mileage-miles").value = _rj && _rj.miles != null ? _rj.miles : "";
+      document.getElementById("jbd-return-mileage-note").textContent = _rj ? "Auto" : "";
       _jbToast(`${res.log.miles} miles calculated.`);
     } else {
       _jbToast(res.error, true);
@@ -2533,10 +2536,10 @@ async function jbeRenderMileageSection() {
     const leg = await saaMileageEventLegContext(snap, techId, _jbCurrentJob);
     const dest = saaMileageEventAddress(snap, _jbCurrentJob);
     const legNote = leg.legOrder === 1
-      ? " (first stop of the day, from the shop)"
-      : ` (leg ${leg.legOrder} of the day — starts where this technician's previous job ended)`;
+      ? " (first stop of the day, from the office)"
+      : ` (stop ${leg.legOrder} of the day — starts where this technician's previous stop ended)`;
     context.textContent = dest
-      ? `Trip: ${leg.fromAddress} → ${dest}${legNote}`
+      ? `To job site: ${leg.fromAddress} → ${dest}${legNote}. Back to office: ${dest} → office, counted on the day's last stop.`
       : `Trip starts at: ${leg.fromAddress}${legNote} (add a Service Address to complete the route)`;
   }
   const existing = await saaMileageFetchForEvent(event.id, techId);
@@ -2573,6 +2576,10 @@ async function jbeCalculateMileage() {
       document.getElementById("jbe-mileage-miles").value = res.log.miles != null ? res.log.miles : "";
       _jbeMileageAtOpen.primary = document.getElementById("jbe-mileage-miles").value;
       document.getElementById("jbe-mileage-note").textContent = "Auto";
+      // Round 132: the day's last stop also gets its drive home calculated automatically -- show it
+      const _rr = await saaMileageFetchForEvent(event.id, snap.assigned_technician_id, "return_to_shop");
+      document.getElementById("jbe-return-mileage-miles").value = _rr && _rr.miles != null ? _rr.miles : "";
+      document.getElementById("jbe-return-mileage-note").textContent = _rr ? "Auto" : "";
       _jbToast(`${res.log.miles} miles calculated.`);
     } else {
       _jbToast(res.error, true);
@@ -2628,6 +2635,38 @@ async function jbeRenderMileageSlot(n) {
   noteEl.textContent = existing
     ? (existing.source === "manual" ? "Manual" : "Auto")
     : "";
+  // Round 132: this technician's own "back to office" leg (shown read-only, like the primary's)
+  const retEl = document.getElementById(`jbe-return-mileage${n}-miles`);
+  const retNote = document.getElementById(`jbe-return-mileage${n}-note`);
+  const existingRet = await saaMileageFetchForEvent(event.id, techId, "return_to_shop");
+  retEl.value = existingRet && existingRet.miles != null ? existingRet.miles : "";
+  retNote.textContent = existingRet ? "Auto" : "";
+}
+
+/** Round 132: Technician 2/3's own "back to office" leg (job site -> office),
+ *  same button as the primary's. */
+async function jbeCalculateReturnMileageSlot(n) {
+  const event = _jbEventModalTarget;
+  if (!event || !event.id) { _jbToast("Save this Event first, then calculate mileage.", true); return; }
+  const techId = _jbeMileageSlotTechId(n);
+  if (!techId) return;
+  const snap = _jbeMileageEventSnapshot();
+  const btn = document.getElementById(`jbe-return-mileage${n}-calc-btn`);
+  btn.disabled = true;
+  btn.textContent = "Calculating…";
+  try {
+    const res = await saaMileageRecalcReturnForEvent(snap, false, techId, _jbCurrentJob);
+    if (res.ok) {
+      document.getElementById(`jbe-return-mileage${n}-miles`).value = res.log.miles != null ? res.log.miles : "";
+      document.getElementById(`jbe-return-mileage${n}-note`).textContent = "Auto";
+      _jbToast(`${res.log.miles} return miles calculated.`);
+    } else {
+      _jbToast(res.error, true);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "📍 Calculate";
+  }
 }
 
 async function jbeCalculateMileageSlot(n) {
@@ -2650,6 +2689,7 @@ async function jbeCalculateMileageSlot(n) {
       document.getElementById(`jbe-mileage${n}-miles`).value = res.log.miles != null ? res.log.miles : "";
       _jbeMileageAtOpen[n] = document.getElementById(`jbe-mileage${n}-miles`).value;
       document.getElementById(`jbe-mileage${n}-note`).textContent = "Auto";
+      await jbeRenderMileageSlot(n);
       _jbToast(`${res.log.miles} miles calculated.`);
     } else {
       _jbToast(res.error, true);
@@ -4370,6 +4410,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("jbe-return-mileage-calc-btn").addEventListener("click", jbeCalculateReturnMileage);
   document.getElementById("jbe-mileage2-calc-btn").addEventListener("click", () => jbeCalculateMileageSlot(2));
   document.getElementById("jbe-mileage3-calc-btn").addEventListener("click", () => jbeCalculateMileageSlot(3));
+  document.getElementById("jbe-return-mileage2-calc-btn").addEventListener("click", () => jbeCalculateReturnMileageSlot(2));
+  document.getElementById("jbe-return-mileage3-calc-btn").addEventListener("click", () => jbeCalculateReturnMileageSlot(3));
   // Recompute the Event modal's own "Trip: ..." context line the moment
   // technician/date/address fields change, same as the Job Card's own
   // jbd-tech/jbd-scheduled/etc. wiring does for _jbUpdateMileageContext.
@@ -4423,3 +4465,35 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 });
+
+
+/* Round 132 (2026-12-22), per Vijayan: "does this include to and from office
+   to jobsite? make it clear like round trip." Each Mileage block now ends in
+   a "Round trip" line = to job site + back to office. It reads the two miles
+   boxes directly (they're filled by render, Calculate and typing alike), so a
+   light timer keeps it in step without hooking every setter. */
+(function () {
+  const SETS = [
+    ["jbd-mileage-miles", "jbd-return-mileage-miles", "jbd-mileage-total"],
+    ["jbe-mileage-miles", "jbe-return-mileage-miles", "jbe-mileage-total"],
+    ["jbe-mileage2-miles", "jbe-return-mileage2-miles", "jbe-mileage2-total"],
+    ["jbe-mileage3-miles", "jbe-return-mileage3-miles", "jbe-mileage3-total"],
+  ];
+  const r1 = (x) => Math.round(x * 10) / 10;
+  function tick() {
+    SETS.forEach(([a, b, t]) => {
+      const ta = document.getElementById(t);
+      if (!ta) return;
+      const A = document.getElementById(a), B = document.getElementById(b);
+      const av = A && A.value !== "" ? Number(A.value) : null;
+      const bv = B && B.value !== "" ? Number(B.value) : null;
+      let txt = "";
+      if (av != null && bv != null) txt = `<strong>Round trip: ${r1(av + bv)} mi</strong> <span>(${r1(av)} to job site + ${r1(bv)} back to office)</span>`;
+      else if (av != null) txt = `<strong>To job site: ${r1(av)} mi</strong> <span>— back to office not calculated yet (press Calculate on Back to office)</span>`;
+      else if (bv != null) txt = `<strong>Back to office: ${r1(bv)} mi</strong>`;
+      if (ta.dataset.last !== txt) { ta.dataset.last = txt; ta.innerHTML = txt; }
+      ta.hidden = !txt;
+    });
+  }
+  setInterval(tick, 500);
+})();

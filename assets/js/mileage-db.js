@@ -124,12 +124,12 @@ async function _saaMileageComputeDistanceGoogle(originAddress, destAddress) {
    message and Miles Driven can always be typed in by hand as a fallback. */
 
 const _saaGeocodeCache = (() => {
-  try { return JSON.parse(localStorage.getItem("saaGeocodeCacheV1") || "{}"); }
+  try { return JSON.parse(localStorage.getItem("saaGeocodeCacheV2") || "{}"); }
   catch (e) { return {}; }
 })();
 
 function _saaGeocodeCacheSave() {
-  try { localStorage.setItem("saaGeocodeCacheV1", JSON.stringify(_saaGeocodeCache)); }
+  try { localStorage.setItem("saaGeocodeCacheV2", JSON.stringify(_saaGeocodeCache)); }
   catch (e) { /* private browsing / storage full — cache just won't persist across loads */ }
 }
 
@@ -220,6 +220,8 @@ async function _saaGeocodeQuery(url) {
 async function _saaGeocodeAddress(address) {
   const key = String(address || "").trim().toLowerCase();
   if (!key) throw new Error("No address to look up.");
+  // Round 133: the office address is pinned to its exact coordinates (see maps-config.js)
+  if (typeof SAA_COMPANY_LATLON !== "undefined" && (key === String(SAA_COMPANY_ADDRESS).toLowerCase() || key.includes("27703 yorkshire brook"))) return SAA_COMPANY_LATLON;
   if (_saaGeocodeCache[key]) return _saaGeocodeCache[key];
 
   await _saaFreeRouteThrottle();
@@ -262,11 +264,13 @@ async function _saaGeocodeAddress(address) {
   if (!loc && parts && parts.zip) {
     await _saaFreeRouteThrottle();
     loc = await _saaGeocodeQuery("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&postalcode=" + encodeURIComponent(parts.zip));
+    if (loc) loc.approx = true;
     if (loc) console.warn(`Mileage: "${address}" isn't in OpenStreetMap's data yet — used the approximate center of ZIP ${parts.zip} instead. Distance may be off by a few miles.`);
   }
   if (!loc && parts && parts.city && parts.state) {
     await _saaFreeRouteThrottle();
     loc = await _saaGeocodeQuery("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&city=" + encodeURIComponent(parts.city) + "&state=" + encodeURIComponent(parts.state));
+    if (loc) loc.approx = true;
     if (loc) console.warn(`Mileage: "${address}" isn't in OpenStreetMap's data yet — used the approximate center of ${parts.city}, ${parts.state} instead. Distance may be off by several miles.`);
   }
 
@@ -282,6 +286,10 @@ async function _saaGeocodeAddress(address) {
 async function _saaMileageComputeDistanceFree(originAddress, destAddress) {
   const origin = await _saaGeocodeAddress(originAddress);
   const dest = await _saaGeocodeAddress(destAddress);
+  // Round 133: remember when either end was only a ZIP / city-centre guess, so the saved row can say so
+  window.saaMileageLastApprox = (origin.approx || dest.approx)
+    ? "Approximate — " + [origin.approx ? originAddress : null, dest.approx ? destAddress : null].filter(Boolean).join(" and ") + " not found on the map; ZIP/city centre used"
+    : null;
   await _saaFreeRouteThrottle();
   let resp;
   try {
@@ -384,6 +392,12 @@ function saaMileageEventAddress(event, fallbackJob) {
     }
     return [addr, parts.join(", ")].filter(Boolean).join(", ");
   }
+  // Round 132: own address -> the event's own parent Job (attached by
+  // _saaMileageTechEventsForDate) -> the caller's fallbackJob. Without the
+  // middle step an older event with no Service Address of its own came back
+  // null in the day-chain, and the return leg was computed office -> office
+  // = 0 miles.
+  if (event && event._fallbackJob) return saaMileageJobAddress(event._fallbackJob);
   return fallbackJob ? saaMileageJobAddress(fallbackJob) : null;
 }
 
@@ -417,15 +431,27 @@ async function _saaMileageTechJobsForDate(technicianId, dateStr, excludeJobId) {
  *  return-to-shop leg's cross-reference). Excludes excludeEventId when
  *  given. */
 async function _saaMileageTechEventsForDate(technicianId, dateStr, excludeEventId) {
+  // Round 132: a technician counts if he is in ANY of the three technician
+  // slots (it used to look at the primary slot only, so Technician 2/3 never
+  // got a day-chain or a return-to-office leg), cancelled / rescheduled
+  // events don't count as stops, and each event carries its parent Job's
+  // address as a fallback for older events with no Service Address.
   const { data, error } = await _saaClient
     .from("events")
-    .select("id,job_id,service_address,service_city,service_state,service_zip,scheduled_start")
-    .eq("assigned_technician_id", technicianId)
+    .select("id,job_id,event_status,service_address,service_city,service_state,service_zip,scheduled_start")
+    .or(`assigned_technician_id.eq.${technicianId},assigned_technician_id_2.eq.${technicianId},assigned_technician_id_3.eq.${technicianId}`)
     .not("scheduled_start", "is", null);
   if (error || !data) return [];
-  return data
-    .filter((e) => e.id !== excludeEventId && String(e.scheduled_start).slice(0, 10) === dateStr)
+  const rows = data
+    .filter((e) => e.id !== excludeEventId && String(e.scheduled_start).slice(0, 10) === dateStr && e.event_status !== "cancelled" && e.event_status !== "rescheduled")
     .sort((a, b) => String(a.scheduled_start).slice(11, 16).localeCompare(String(b.scheduled_start).slice(11, 16)));
+  const jobIds = [...new Set(rows.map((e) => e.job_id).filter(Boolean))];
+  if (jobIds.length) {
+    const { data: jobs } = await _saaClient.from("jobs").select("id,job_address,job_city,job_state,job_zip").in("id", jobIds);
+    const byId = Object.fromEntries((jobs || []).map((j) => [j.id, j]));
+    rows.forEach((e) => { e._fallbackJob = byId[e.job_id] || null; });
+  }
+  return rows;
 }
 
 /** Works out this job's leg position (1-based) among its technician's
@@ -566,6 +592,7 @@ async function saaMileageRecalcForEvent(event, force, technicianId, fallbackJob)
           to_address: toAddress,
           miles,
           source: "auto",
+          notes: window.saaMileageLastApprox || null,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "event_id,technician_id,leg_type" }
@@ -635,6 +662,7 @@ async function saaMileageRecalcReturnForEvent(event, force, technicianId, fallba
           to_address: SAA_COMPANY_ADDRESS,
           miles,
           source: "auto",
+          notes: window.saaMileageLastApprox || null,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "event_id,technician_id,leg_type" }
@@ -818,7 +846,8 @@ async function saaMileageSyncReturnLeg(technicianId, dateStr) {
       await _saaClient.from("mileage_logs").delete().eq("id", existing.id);
     }
 
-    const fromAddress = saaMileageEventAddress(lastEvent) || SAA_COMPANY_ADDRESS;
+    const fromAddress = saaMileageEventAddress(lastEvent);
+    if (!fromAddress) return; // Round 132: no address to drive home from -> leave it blank, never write a 0-mile "return"
     const miles = await saaMileageComputeDistance(fromAddress, SAA_COMPANY_ADDRESS);
     await _saaClient.from("mileage_logs").upsert(
       {
@@ -832,6 +861,7 @@ async function saaMileageSyncReturnLeg(technicianId, dateStr) {
         to_address: SAA_COMPANY_ADDRESS,
         miles,
         source: "auto",
+        notes: window.saaMileageLastApprox || null,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "event_id,technician_id,leg_type" }
@@ -877,4 +907,86 @@ async function saaMileageUpdateEntry(id, patch) {
 async function saaMileageDeleteEntry(id) {
   const { error } = await _saaClient.from("mileage_logs").delete().eq("id", id);
   return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+
+/* ============================================================
+   Round 132 — "Fill in round-trip miles" for every existing event.
+   Every technician's day is: office -> stop 1 -> (stop 2 ...) -> office.
+   Each stop has a "trip" leg (previous stop, or the office for the first
+   stop, to this job site) and the day's LAST stop also has a
+   "return_to_shop" leg (job site -> office). This walks every
+   scheduled, non-cancelled event and fills in whatever is missing or came
+   out as 0 miles — never touching a leg that was typed in by hand, and
+   never creating a trip for a Technician 2/3 who has none (they only get
+   one when they drove their own car).
+   onProgress(done, total, text) is called as it goes.
+   ============================================================ */
+async function saaMileageRepairAll(onProgress, opts) {
+  const recalcAll = !!(opts && opts.all);
+  const say = (d, t, txt) => { try { onProgress && onProgress(d, t, txt); } catch (e) { /* ignore */ } };
+  const { data: evs, error } = await _saaClient.from("events")
+    .select("id,job_id,event_number,event_status,scheduled_start,service_address,service_city,service_state,service_zip,assigned_technician_id,assigned_technician_id_2,assigned_technician_id_3")
+    .not("scheduled_start", "is", null);
+  if (error) return { ok: false, error: error.message };
+  const events = (evs || []).filter((e) => e.event_status !== "cancelled" && e.event_status !== "rescheduled");
+  const jobIds = [...new Set(events.map((e) => e.job_id).filter(Boolean))];
+  const { data: jobs } = jobIds.length ? await _saaClient.from("jobs").select("id,job_address,job_city,job_state,job_zip").in("id", jobIds) : { data: [] };
+  const jobById = Object.fromEntries((jobs || []).map((j) => [j.id, j]));
+  const { data: logs } = await _saaClient.from("mileage_logs").select("event_id,technician_id,leg_type,miles,source");
+  const logKey = (eid, tid, lt) => `${eid}|${tid}|${lt}`;
+  const logMap = new Map((logs || []).map((l) => [logKey(l.event_id, l.technician_id, l.leg_type), l]));
+  const needs = (l) => !l || (l.source !== "manual" && (recalcAll || Number(l.miles) === 0));
+
+  // group: technician|date -> events (a technician in any slot is "on" the event)
+  const groups = new Map();
+  events.forEach((e) => {
+    [e.assigned_technician_id, e.assigned_technician_id_2, e.assigned_technician_id_3].filter(Boolean).forEach((tid, i) => {
+      const date = String(e.scheduled_start).slice(0, 10);
+      const k = `${tid}|${date}`;
+      if (!groups.has(k)) groups.set(k, { tid, date, list: [] });
+      groups.get(k).list.push(e);
+    });
+  });
+  const work = [];
+  groups.forEach((g) => {
+    g.list.sort((a, b) => String(a.scheduled_start).slice(11, 16).localeCompare(String(b.scheduled_start).slice(11, 16)));
+    g.list.forEach((e) => {
+      const isPrimary = e.assigned_technician_id === g.tid;
+      const trip = logMap.get(logKey(e.id, g.tid, "trip"));
+      if ((isPrimary || trip) && needs(trip)) work.push({ kind: "trip", g, e });
+    });
+    const last = g.list[g.list.length - 1];
+    const isPrimaryLast = last.assigned_technician_id === g.tid;
+    const hasAnyRows = g.list.some((e) => logMap.has(logKey(e.id, g.tid, "trip")));
+    const ret = logMap.get(logKey(last.id, g.tid, "return_to_shop"));
+    if ((isPrimaryLast || hasAnyRows) && needs(ret)) work.push({ kind: "return", g, e: last });
+  });
+
+  // "Recalculate all": also re-measure any extra return-to-office rows on stops that aren't the day's last
+  // (made earlier with the per-event Calculate button), so nothing keeps the old office location's miles.
+  if (recalcAll) {
+    const handled = new Set(work.filter((w) => w.kind === "return").map((w) => logKey(w.e.id, w.g.tid, "return_to_shop")));
+    const evById = Object.fromEntries(events.map((e) => [e.id, e]));
+    (logs || []).forEach((l) => {
+      if (l.leg_type !== "return_to_shop" || l.source === "manual" || !evById[l.event_id]) return;
+      if (handled.has(logKey(l.event_id, l.technician_id, "return_to_shop"))) return;
+      work.push({ kind: "return2", g: { tid: l.technician_id }, e: evById[l.event_id] });
+    });
+  }
+
+  let done = 0, fixed = 0, failed = 0, skipped = 0;
+  say(0, work.length, work.length ? `Filling in ${work.length} leg(s)…` : "Nothing to fix.");
+  for (const w of work) {
+    const ev = { ...w.e };
+    const fb = jobById[w.e.job_id] || null;
+    let res;
+    if (w.kind === "trip") res = await saaMileageRecalcForEvent(ev, false, w.g.tid, fb);
+    else if (w.kind === "return2") res = await saaMileageRecalcReturnForEvent(ev, false, w.g.tid, fb);
+    else { await saaMileageSyncReturnLeg(w.g.tid, w.g.date); res = { ok: true }; }
+    done++;
+    if (res.ok) fixed++; else if (res.manual) skipped++; else failed++;
+    say(done, work.length, `${w.e.event_number || "event"}: ${w.kind === "trip" ? "to job site" : "back to office"} ${res.ok ? "✓" : "— " + (res.error || "failed")}`);
+  }
+  return { ok: true, total: work.length, fixed, failed, skipped };
 }
