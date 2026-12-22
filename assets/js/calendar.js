@@ -1319,10 +1319,9 @@ async function saaCalOpenJobDrawer(eventId) {
   // drawer's Reschedule/Assign popup stays primary-slot-only by design —
   // technician 2/3 are edited from the Job Card) but the helper names are
   // still worth showing so dispatch can see the full crew at a glance.
-  const helperNames = [appt.technician2, appt.technician3].filter(Boolean).map((t) => t.name);
-  document.getElementById("drawer-tech").textContent = appt.technician
-    ? appt.technician.name + (helperNames.length ? ` (+ ${helperNames.join(", ")})` : "")
-    : (helperNames.length ? `None primary (+ ${helperNames.join(", ")})` : "None");
+  // Round 134: every technician listed as a plain comma-separated list (primary first), no brackets
+  const techNames = [appt.technician, appt.technician2, appt.technician3].filter(Boolean).map((t) => t.name);
+  document.getElementById("drawer-tech").textContent = techNames.length ? techNames.join(", ") : "None";
   document.getElementById("drawer-time").textContent = timeStr;
   document.getElementById("drawer-status-select").value = appt.event_status;
   document.getElementById("drawer-equipment").textContent = "Loading…";

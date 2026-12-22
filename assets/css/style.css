@@ -1808,3 +1808,7 @@ html.saa-pv-open { overflow: hidden; }
 .jbe-mi-tech { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .jbe-mi-tech[hidden] { display: none; }
 .mp-repair-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+
+/* Round 134: "View Full Job Record" in the event drawer reads as a link/button, not plain text */
+.drawer-jobrecord-btn { text-decoration: underline; text-underline-offset: 3px; box-shadow: 0 1px 4px rgba(15,36,57,.25); }
+.drawer-jobrecord-btn:hover { background: var(--orange); border-color: var(--orange); color: #fff; }
