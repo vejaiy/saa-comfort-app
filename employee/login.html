@@ -8,6 +8,10 @@
 <link rel="stylesheet" href="../assets/css/style.css?v=20260921c">
 </head>
 <body>
+<script>
+  /* Round 137: invite and password-reset emails can land here; send them to the set-password page */
+  if (/type=(invite|recovery)/.test(location.hash)) location.replace("set-password.html" + location.hash);
+</script>
 <div class="login-shell">
   <div class="login-card">
     <div class="mark">SAA</div>
@@ -24,6 +28,17 @@
       </div>
       <button type="submit" class="btn btn-primary" style="width:100%" id="login-btn">Log In</button>
       <div class="login-error" id="err"></div>
+      <p style="margin-top:12px"><a href="#" id="forgot-link">Forgot your password?</a></p>
+    </form>
+    <form id="forgot-form" style="display:none">
+      <p class="muted" style="text-align:left;margin-bottom:12px">Enter your email and we will send you a link to set a new password.</p>
+      <div class="field" style="text-align:left">
+        <label for="fp-email">Email</label>
+        <input type="email" id="fp-email" autocomplete="username" required>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%" id="fp-btn">Send Reset Link</button>
+      <div class="login-error" id="fp-msg"></div>
+      <p style="margin-top:12px"><a href="#" id="fp-back">&larr; Back to log in</a></p>
     </form>
     <p style="margin-top:18px"><a href="../index.html">&larr; Back to public site</a></p>
   </div>
@@ -55,6 +70,30 @@
       btn.disabled = false;
       btn.textContent = "Log In";
     }
+  });
+
+  /* Round 137: self-service password reset */
+  document.getElementById("forgot-link").addEventListener("click", function (e) {
+    e.preventDefault();
+    document.getElementById("login-form").style.display = "none";
+    document.getElementById("forgot-form").style.display = "";
+    document.getElementById("fp-email").value = document.getElementById("email").value;
+    document.getElementById("fp-email").focus();
+  });
+  document.getElementById("fp-back").addEventListener("click", function (e) {
+    e.preventDefault();
+    document.getElementById("forgot-form").style.display = "none";
+    document.getElementById("login-form").style.display = "";
+  });
+  document.getElementById("forgot-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    const btn = document.getElementById("fp-btn"), msg = document.getElementById("fp-msg");
+    msg.textContent = ""; btn.disabled = true; btn.textContent = "Sending…";
+    const redirectTo = window.location.origin + window.location.pathname.replace(/[^\/]*$/, "") + "set-password.html";
+    const { error } = await _saaClient.auth.resetPasswordForEmail(document.getElementById("fp-email").value.trim(), { redirectTo });
+    btn.disabled = false; btn.textContent = "Send Reset Link";
+    msg.style.color = error ? "" : "#1d6b43";
+    msg.textContent = error ? "Could not send the email: " + error.message : "If that email has an account, a reset link is on its way. Check your inbox.";
   });
 </script>
 </body>
